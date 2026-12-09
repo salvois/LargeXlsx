@@ -22,6 +22,7 @@ Currently the library supports:
 * right-to-left worksheets, to support languages such as Arabic and Hebrew
 * password protection of sheets against accidental modification
 * headers, footers and page breaks for worksheet printout
+* images (PNG, JPEG, GIF, BMP, TIFF) anchored to cells
 
 
 ## Example
@@ -103,6 +104,7 @@ The output is like:
       - [Left, center and right sections of header and footer](#left-center-and-right-sections-of-header-and-footer)
       - [Header and footer formatting codes](#header-and-footer-formatting-codes)
     - [Page breaks](#page-breaks)
+    - [Images](#images)
     - [Styling](#styling)
       - [The default style](#the-default-style)
       - [Fonts](#fonts)
@@ -606,6 +608,63 @@ The latter two place a horizontal or vertical page break before the current row 
 Trying to place a break before row 1 or column 1 (that is, column A) will result in an `ArgumentOutOfRangeException`.
 
 **Note**: due to the structure of the XLSX file format, page breaks of a worksheet must be accumulated in RAM, because they must be written to the file after the content of the whole worksheet. **Using a very large number of distinct page breaks may cause high memory consumption**.
+
+
+### Images
+
+Images can be placed on a worksheet, anchored to a range of cells: the picture is stretched to fill the cell range, and is moved and resized together with its cells. Images are represented by the `IXlsxImage` interface, whose instances can be created with the factory methods of the `XlsxImage` static class:
+
+```csharp
+// static class XlsxImage
+public static IXlsxImage FromBytes(byte[] data, XlsxImageFormat? format = null);
+public static IXlsxImage FromStream(Stream stream, XlsxImageFormat? format = null);
+public static Task<IXlsxImage> FromStreamAsync(Stream stream, XlsxImageFormat? format = null);
+public static IXlsxImage FromFile(string path, XlsxImageFormat? format = null);
+
+public enum XlsxImageFormat { Png, Jpeg, Gif, Bmp, Tiff }
+```
+
+If `format` is not specified, it is detected from the signature of the image data, throwing an `ArgumentException` if the format is not recognized.
+
+* `FromBytes` keeps a reference to the specified buffer without copying it, so it must not be modified until the `XlsxWriter` is disposed.
+* `FromStream` and `FromStreamAsync` read the whole stream into memory immediately, so the stream can be disposed as soon as they return.
+* `FromFile` only reads the header of the file (to detect the format, if needed): the content is streamed into the XLSX file when the `XlsxWriter` is disposed, so the file must exist until then. This is the most memory-friendly option for large images.
+
+You can also provide your own implementation of `IXlsxImage`, for example to fetch image data lazily from another source:
+
+```csharp
+public interface IXlsxImage
+{
+    XlsxImageFormat Format { get; }
+    Task WriteToAsync(Stream destination); // called once, when the XlsxWriter is disposed
+}
+```
+
+Images are placed with the following methods of `XlsxWriter`:
+
+```csharp
+// class XlsxWriter
+public XlsxWriter WriteImage(IXlsxImage image, XlsxStyle style = null, int columnSpan = 1, int rowSpan = 1);
+public XlsxWriter AddImage(IXlsxImage image, int fromRow, int fromColumn, int rowCount = 1, int columnCount = 1);
+```
+
+`WriteImage` places the image starting at the current cell (see [The insertion point](#the-insertion-point)), covering `columnSpan` columns and `rowSpan` rows, then writes empty cells with the specified style (or the default style) over the covered columns of the current row, advancing the insertion point past them, like `Write` does. Rows below the current one are not written, so you can still write them normally later.
+
+`AddImage` places the image over the specified cell range without writing any cell nor moving the insertion point, thus it can be called at any time while writing a worksheet.
+
+Example:
+
+```csharp
+var logo = XlsxImage.FromFile("logo.png");
+xlsxWriter
+    .BeginWorksheet("Sheet 1")
+    .BeginRow(height: 30).Write("Product").WriteImage(logo).Write(42)
+    .BeginRow(height: 30).Write("Another product").WriteImage(logo, columnSpan: 2);
+```
+
+The same `IXlsxImage` instance placed many times is stored only once in the XLSX file, so reuse instances whenever possible.
+
+**Note**: due to the structure of the XLSX file format, the positions of the images of a worksheet must be accumulated in RAM, because they must be written to the file after the content of the whole worksheet. Image data itself is kept in RAM only for images created from bytes or streams. **Placing a very large number of images may cause high memory consumption**.
 
 
 ### Styling

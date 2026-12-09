@@ -41,6 +41,7 @@ namespace LargeXlsx
         private readonly List<Worksheet> _worksheets;
         private readonly Stylesheet _stylesheet;
         private readonly SharedStringTable _sharedStringTable;
+        private readonly ImageTable _imageTable;
         private readonly bool _requireCellReferences;
         private readonly bool _skipInvalidCharacters;
         private readonly CustomWriter _customWriter;
@@ -78,6 +79,7 @@ namespace LargeXlsx
             _worksheets = new List<Worksheet>();
             _stylesheet = new Stylesheet();
             _sharedStringTable = new SharedStringTable(skipInvalidCharacters);
+            _imageTable = new ImageTable();
             _requireCellReferences = requireCellReferences;
             _skipInvalidCharacters = skipInvalidCharacters;
             _customWriter = new CustomWriter(commitThreshold);
@@ -124,6 +126,7 @@ namespace LargeXlsx
                     await _currentWorksheet.DisposeAsync().ConfigureAwait(false);
                 await _stylesheet.Save(_zipWriter, _customWriter).ConfigureAwait(false);
                 await _sharedStringTable.Save(_zipWriter, _customWriter).ConfigureAwait(false);
+                await _imageTable.Save(_zipWriter, _customWriter).ConfigureAwait(false);
                 SaveDocProps();
                 SaveContentTypes();
                 SaveRels();
@@ -159,11 +162,19 @@ namespace LargeXlsx
             {
                 var worksheetTags = new StringBuilder();
                 foreach (var worksheet in _worksheets)
+                {
                     worksheetTags.Append($"<Override PartName=\"/xl/worksheets/sheet{worksheet.Id}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>");
+                    if (worksheet.HasDrawing)
+                        worksheetTags.Append($"<Override PartName=\"/xl/drawings/drawing{worksheet.Id}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawing+xml\"/>");
+                }
+                var imageTags = new StringBuilder();
+                foreach (var format in _imageTable.UsedFormats)
+                    imageTags.Append($"<Default Extension=\"{XlsxImage.GetExtension(format)}\" ContentType=\"{XlsxImage.GetContentType(format)}\"/>");
                 streamWriter.Write("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
                                    + "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
                                    + "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
                                    + "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
+                                   + imageTags
                                    + "<Override PartName=\"/_rels/.rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
                                    + "<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>"
                                    + "<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>"
@@ -309,6 +320,7 @@ namespace LargeXlsx
                 state: state,
                 stylesheet: _stylesheet,
                 sharedStringTable: _sharedStringTable,
+                imageTable: _imageTable,
                 columns: columns ?? [],
                 showGridLines: showGridLines,
                 showHeaders: showHeaders,
@@ -523,6 +535,40 @@ namespace LargeXlsx
         {
             CheckInWorksheet();
             _currentWorksheet.SetHeaderFooter(headerFooter);
+            return this;
+        }
+
+        /// <summary>
+        /// Places an image filling the cell range starting at the current cell, then writes empty cells
+        /// over the covered columns of the current row and advances the current column past them.
+        /// The image is moved and resized together with the cells it is anchored to.
+        /// </summary>
+        /// <param name="image">The image to place, see <see cref="XlsxImage"/>.</param>
+        /// <param name="style">The style of the empty cells written under the image, or null for <see cref="DefaultStyle"/>.</param>
+        /// <param name="columnSpan">Number of columns covered by the image.</param>
+        /// <param name="rowSpan">Number of rows covered by the image, starting from the current row.</param>
+        public XlsxWriter WriteImage(IXlsxImage image, XlsxStyle style = null, int columnSpan = 1, int rowSpan = 1)
+        {
+            CheckInWorksheet();
+            if (CurrentColumnNumber == 0)
+                throw new InvalidOperationException($"{nameof(BeginRow)} not called");
+            AddImage(image, CurrentRowNumber, CurrentColumnNumber, rowSpan, columnSpan);
+            return Write(style, repeatCount: columnSpan);
+        }
+
+        /// <summary>
+        /// Places an image filling the specified cell range, without writing any cell nor changing the current position.
+        /// The image is moved and resized together with the cells it is anchored to.
+        /// </summary>
+        /// <param name="image">The image to place, see <see cref="XlsxImage"/>.</param>
+        /// <param name="fromRow">One-based row of the top-left cell.</param>
+        /// <param name="fromColumn">One-based column of the top-left cell.</param>
+        /// <param name="rowCount">Number of rows covered by the image.</param>
+        /// <param name="columnCount">Number of columns covered by the image.</param>
+        public XlsxWriter AddImage(IXlsxImage image, int fromRow, int fromColumn, int rowCount = 1, int columnCount = 1)
+        {
+            CheckInWorksheet();
+            _currentWorksheet.AddImage(image, fromRow, fromColumn, rowCount, columnCount);
             return this;
         }
 

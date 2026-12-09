@@ -50,6 +50,7 @@ public static class Program
         Run(SheetProtection.Run);
         Run(HeaderFooterPageBreaks.Run);
         Run(InvalidXmlChars.Run);
+        Run(Images.Run);
         Run(InlineStrings.Run);
         Run(SharedStrings.Run);
         Run(Large.Run);

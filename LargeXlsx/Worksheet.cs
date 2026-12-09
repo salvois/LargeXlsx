@@ -39,6 +39,7 @@ namespace LargeXlsx
         private readonly CustomWriter _customWriter;
         private readonly Stylesheet _stylesheet;
         private readonly SharedStringTable _sharedStringTable;
+        private readonly ImageTable _imageTable;
         private readonly bool _requireCellReferences;
         private readonly bool _skipInvalidCharacters;
         private readonly List<string> _mergedCellRefs;
@@ -59,6 +60,7 @@ namespace LargeXlsx
         public int CurrentRowNumber { get; private set; }
         public int CurrentColumnNumber { get; private set; }
         internal string AutoFilterAbsoluteRef => _autoFilterAbsoluteRef;
+        internal bool HasDrawing => _imageTable.HasDrawing(Id);
 
         public Worksheet(
             IZipWriter zipWriter,
@@ -70,6 +72,7 @@ namespace LargeXlsx
             bool rightToLeft,
             Stylesheet stylesheet,
             SharedStringTable sharedStringTable,
+            ImageTable imageTable,
             IEnumerable<XlsxColumn> columns,
             bool showGridLines,
             bool showHeaders,
@@ -84,6 +87,7 @@ namespace LargeXlsx
             CurrentColumnNumber = 0;
             _stylesheet = stylesheet;
             _sharedStringTable = sharedStringTable;
+            _imageTable = imageTable;
             _requireCellReferences = requireCellReferences;
             _skipInvalidCharacters = skipInvalidCharacters;
             _mergedCellRefs = new List<string>();
@@ -97,7 +101,7 @@ namespace LargeXlsx
 
             _customWriter
                 .Append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"u8
-                        + "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">"u8
+                        + "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">"u8
                         + "<sheetViews>"u8
                         + "<sheetView showGridLines=\""u8)
                 .Append(Util.BoolToInt(showGridLines))
@@ -136,6 +140,7 @@ namespace LargeXlsx
             await WriteDataValidations().ConfigureAwait(false);
             await WriteHeaderFooter().ConfigureAwait(false);
             WritePageBreaks();
+            WriteDrawing();
             _customWriter.Append("</worksheet>\n"u8);
             await _customWriter.FlushToAsync(_stream).ConfigureAwait(false);
 #if NETCOREAPP2_1_OR_GREATER
@@ -366,6 +371,19 @@ namespace LargeXlsx
         public void SetHeaderFooter(XlsxHeaderFooter headerFooter)
         {
             _headerFooter = headerFooter;
+        }
+
+        public void AddImage(IXlsxImage image, int fromRow, int fromColumn, int rowCount, int columnCount)
+        {
+            if (image == null)
+                throw new ArgumentNullException(nameof(image));
+            if (rowCount < 1 || columnCount < 1)
+                throw new ArgumentOutOfRangeException();
+            if (fromRow < 1 || fromRow + rowCount - 1 > Limits.MaxRowCount)
+                throw new ArgumentOutOfRangeException(nameof(fromRow));
+            if (fromColumn < 1 || fromColumn + columnCount - 1 > Limits.MaxColumnCount)
+                throw new ArgumentOutOfRangeException(nameof(fromColumn));
+            _imageTable.AddAnchor(Id, image, fromRow, fromColumn, rowCount, columnCount);
         }
 
         private void WriteCellRef()
@@ -624,6 +642,13 @@ namespace LargeXlsx
                     _customWriter.Append("<brk id=\""u8).Append(i).Append("\" max=\""u8).Append(Limits.MaxRowCount).Append("\" man=\"1\"/>\n"u8);
                 _customWriter.Append("</colBreaks>\n"u8);
             }
+        }
+
+        private void WriteDrawing()
+        {
+            // The drawing part itself is saved by ImageTable together with the media, when the workbook is closed
+            if (HasDrawing)
+                _customWriter.Append("<drawing r:id=\"RidDr1\"/>\n"u8);
         }
     }
 }
